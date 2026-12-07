@@ -659,33 +659,47 @@ class SamigoTest extends SakaiUiTestBase {
     @Test
     @Order(11)
     void deletedQuizIsHiddenFromStudentsInLessons() {
-        String courseUrl = ensureCourseUrl();
         sakai.login("instructor1");
-        page.navigate(courseUrl);
+        String courseUrl = sakai.createFreshCourse("instructor1", List.of(SamigoUi.TOOL_ID, "sakai.lessonbuildertool"));
+        String title = "Deleted Quiz " + RUN_ID;
+        SamigoUi samigo = new SamigoUi(page, sakai);
+        samigo.open(courseUrl);
+        samigo.createAssessment(title);
+        samigo.startQuestion(1, "True False");
+        samigo.points("1");
+        samigo.questionText("This assessment will be linked from Lessons.");
+        page.locator("[id='itemForm:TF:0']").check();
+        samigo.saveQuestion();
+        samigo.openSettings();
+        samigo.settingsDate("startDate", LocalDateTime.now().minusDays(1));
+        samigo.saveSettingsAndPublish();
+        samigo.confirmPublish(title);
+        assertThat(samigo.publishedAssessmentRow(title)).isVisible();
+
         sakai.toolClick("Lessons");
         page.getByRole(AriaRole.BUTTON,
             new Page.GetByRoleOptions().setName("Add Content")).first().click();
         page.locator("#addContentDiv").getByRole(AriaRole.BUTTON,
             new Locator.GetByRoleOptions().setName("Link to a Test or Quiz").setExact(true)).click();
         page.getByRole(AriaRole.RADIO,
-            new Page.GetByRoleOptions().setName(SAMIGO_TITLE).setExact(true)).check();
+            new Page.GetByRoleOptions().setName(title).setExact(true)).check();
         page.getByRole(AriaRole.BUTTON,
             new Page.GetByRoleOptions().setName("Use selected item").setExact(true)).click();
         assertThat(page.getByRole(AriaRole.LINK,
-            new Page.GetByRoleOptions().setName(SAMIGO_TITLE).setExact(true))).isVisible();
+            new Page.GetByRoleOptions().setName(title).setExact(true))).isVisible();
 
         // Visit before deletion to populate Lessons' assessment cache for both roles.
         sakai.login("student0011");
         page.navigate(courseUrl);
         sakai.toolClick("Lessons");
         assertThat(page.getByRole(AriaRole.LINK,
-            new Page.GetByRoleOptions().setName(SAMIGO_TITLE).setExact(true))).isVisible();
+            new Page.GetByRoleOptions().setName(title).setExact(true))).isVisible();
 
         sakai.login("instructor1");
         page.navigate(courseUrl);
         sakai.toolClick("Tests");
         Locator quizRows = page.locator("#authorIndexForm\\:coreAssessments > tbody > tr")
-            .filter(new Locator.FilterOptions().setHasText(SAMIGO_TITLE));
+            .filter(new Locator.FilterOptions().setHasText(title));
         assertThat(quizRows).hasCount(2);
         for (Locator checkbox : quizRows.locator("input.select-checkbox").all()) {
             checkbox.check();
@@ -696,7 +710,7 @@ class SamigoTest extends SakaiUiTestBase {
 
         page.getByRole(AriaRole.LINK, new Page.GetByRoleOptions().setName("Trash").setExact(true)).click();
         Locator deletedRows = page.locator("[id='restoreAssessmentsForm:deletedAssessmentsTable'] tbody > tr")
-            .filter(new Locator.FilterOptions().setHasText(SAMIGO_TITLE));
+            .filter(new Locator.FilterOptions().setHasText(title));
         Locator trashSearch = page.locator("[id='restoreAssessmentsForm:deletedAssessmentsTable_wrapper'] input[type='search']");
         trashSearch.fill("Quiz " + RUN_ID);
         assertThat(deletedRows).hasCount(2);
@@ -714,14 +728,14 @@ class SamigoTest extends SakaiUiTestBase {
         sakai.toolClick("Lessons");
         assertThat(page.locator("#content")).containsText("*Deleted*");
         assertThat(page.getByRole(AriaRole.LINK,
-            new Page.GetByRoleOptions().setName(SAMIGO_TITLE).setExact(true))).hasCount(0);
+            new Page.GetByRoleOptions().setName(title).setExact(true))).hasCount(0);
 
         sakai.login("student0011");
         page.navigate(courseUrl);
         sakai.toolClick("Lessons");
-        assertThat(page.locator("#content")).not().containsText(SAMIGO_TITLE);
+        assertThat(page.locator("#content")).not().containsText(title);
         assertThat(page.getByRole(AriaRole.LINK,
-            new Page.GetByRoleOptions().setName(SAMIGO_TITLE).setExact(true))).hasCount(0);
+            new Page.GetByRoleOptions().setName(title).setExact(true))).hasCount(0);
     }
 
     @Test
