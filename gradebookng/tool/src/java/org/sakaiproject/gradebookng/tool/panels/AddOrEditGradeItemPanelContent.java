@@ -287,7 +287,8 @@ public class AddOrEditGradeItemPanelContent extends BasePanel {
 		sakaiRubricAssociation.setVisible(!StringUtils.equalsAny(externalApp,
 				RubricsConstants.RBCS_TOOL_LESSONBUILDERTOOL, AssignmentConstants.TOOL_ID, RubricsConstants.RBCS_TOOL_SAMIGO));
 
-		if (assignment.getId() != null) {
+		// Preserve existing associations and evaluations for items whose rubric control is hidden.
+		if (sakaiRubricAssociation.isVisible() && assignment.getId() != null) {
 			sakaiRubricAssociation.add(AttributeModifier.append("entity-id", assignment.getId()));
 
 			try {

@@ -17,7 +17,9 @@ package org.sakaiproject.e2e.tests;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 
+import com.microsoft.playwright.ElementHandle;
 import com.microsoft.playwright.Locator;
+import com.microsoft.playwright.Page;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -71,6 +73,18 @@ class AssignmentSelfReportTest extends SakaiUiTestBase {
             for (String title : List.of(all, one, none)) {
                 rubrics.assertPreview(page.locator("tr.gb-summary-grade-row").filter(new Locator.FilterOptions().setHasText(title)));
             }
+            setGradeEntry("Percentages");
+            try {
+                sakai.login(first.username());
+                assignments.openTool(siteUrl, "Gradebook");
+                Locator row = page.locator("tr.gb-summary-grade-row").filter(new Locator.FilterOptions().setHasText(all));
+                assertThat(row.locator("sakai-rubric-student-button")).hasAttribute("tool-id", "sakai.assignment.grades");
+                rubrics.assertPreview(row);
+            } finally {
+                setGradeEntry("Points");
+            }
+
+            sakai.login(first.username());
             assignments.open(siteUrl);
             for (String title : List.of(all, one, none)) {
                 rubrics.assertPreview(assignments.assignmentRow(title));
@@ -236,6 +250,24 @@ class AssignmentSelfReportTest extends SakaiUiTestBase {
 
     private Locator released(SakaiHelper.TestUser student) {
         return assignments.submissionRow(student.username()).locator("td[headers=gradereleased] .si-check");
+    }
+
+    private void setGradeEntry(String gradeEntry) {
+        sakai.login("instructor1");
+        assignments.openTool(siteUrl, "Gradebook");
+        page.locator(".navIntraTool a").filter(new Locator.FilterOptions().setHasText("Settings")).first().click();
+        Locator entryButton = page.locator("#settingsGradeEntryHeader button");
+        if (!"true".equals(entryButton.getAttribute("aria-expanded"))) {
+            ElementHandle entryPanel = page.locator("#settingsGradeEntry").elementHandle();
+            entryButton.click();
+            // Wait for Wicket to replace the panel after the accordion opens.
+            page.waitForFunction("panel => !panel.isConnected", entryPanel);
+            entryPanel.dispose();
+        }
+        page.locator("#settingsGradeEntry")
+            .getByLabel(gradeEntry, new Locator.GetByLabelOptions().setExact(true)).check();
+        page.locator("#gradebookSettings button.active").click();
+        assertThat(page.getByText("The settings were successfully updated", new Page.GetByTextOptions().setExact(true))).isVisible();
     }
 
     private void createSelfReport(String title, RubricsUi.SelfReport required) {

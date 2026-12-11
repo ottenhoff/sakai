@@ -42,6 +42,7 @@ import org.apache.wicket.model.Model;
 import org.apache.wicket.model.StringResourceModel;
 
 import org.sakaiproject.assignment.api.AssignmentConstants;
+import org.sakaiproject.assignment.api.AssignmentReferenceReckoner;
 import org.sakaiproject.authz.api.AuthzGroup;
 import org.sakaiproject.authz.api.GroupNotDefinedException;
 import org.sakaiproject.gradebookng.business.GbRole;
@@ -367,29 +368,6 @@ public class GradeSummaryTablePanel extends BasePanel implements IAjaxIndicatorA
 
 							// Hide the "/22" relative weight part for percentage gradebooks
 							gradeScore.add(new Label("outOf").setVisible(false));
-
-							final WebMarkupContainer sakaiRubricButton = new WebMarkupContainer("sakai-rubric-student-button");
-							sakaiRubricButton.add(AttributeModifier.append("display", "icon"));
-							sakaiRubricButton.add(AttributeModifier.append("site-id", currentSiteId));
-							sakaiRubricButton.add(AttributeModifier.append("tool-id", RubricsConstants.RBCS_TOOL_GRADEBOOKNG));
-							sakaiRubricButton.add(AttributeModifier.append("evaluated-item-id", assignment.getId() + "." + studentUuid));
-							sakaiRubricButton.add(AttributeModifier.append("evaluated-item-owner-id", studentUuid));
-							sakaiRubricButton.setVisible(false);
-
-							configureRubricButton(sakaiRubricButton, assignment, studentUuid, showingStudentView, isInstructorOrTA, gradeInfo);
-
-							Optional<AssociationTransferBean> optAssociation
-								= rubricsService.getAssociationForToolAndItem(RubricsConstants.RBCS_TOOL_GRADEBOOKNG, assignment.getId().toString(), currentSiteId);
-							if (optAssociation.isPresent()) {
-								sakaiRubricButton.add(AttributeModifier.append("rubric-id", optAssociation.get().getRubricId()));
-								sakaiRubricButton.setVisible(true);
-							}
-
-							if (assignment.getId() != null) {
-								sakaiRubricButton.add(AttributeModifier.append("entity-id", assignment.getId()));
-							}
-
-							gradeScore.add(sakaiRubricButton);
 						} else {
 							// For points/letter gradebooks, show grade with "out of" points
 							log.debug("POINTS PATH: gradeType={}, rawGrade={}, assignment.getPoints()={}", 
@@ -398,82 +376,14 @@ public class GradeSummaryTablePanel extends BasePanel implements IAjaxIndicatorA
 									new Label("grade", FormatHelper.convertEmptyGradeToDash(FormatHelper.formatGradeForDisplay(rawGrade))));
 							gradeScore.add(new Label("outOf",
 									new StringResourceModel("label.studentsummary.outof").setParameters(assignment.getPoints())));
-
-							final WebMarkupContainer sakaiRubricButton = new WebMarkupContainer("sakai-rubric-student-button");
-							sakaiRubricButton.add(AttributeModifier.append("display", "icon"));
-							sakaiRubricButton.add(AttributeModifier.append("site-id", currentSiteId));
-							sakaiRubricButton.setVisible(false);
-
-							configureRubricButton(sakaiRubricButton, assignment, studentUuid, showingStudentView, isInstructorOrTA, gradeInfo);
-
-							Optional<AssociationTransferBean> optAssociation
-								= rubricsService.getAssociationForToolAndItem(RubricsConstants.RBCS_TOOL_GRADEBOOKNG, assignment.getId().toString(), currentSiteId);
-							if (optAssociation.isPresent()) {
-								sakaiRubricButton.add(AttributeModifier.append("rubric-id", optAssociation.get().getRubricId()));
-								sakaiRubricButton.setVisible(true);
-							}
-
-							String ownerId = studentUuid;
-							if (assignment.getExternallyMaintained()) {
-								sakaiRubricButton.add(AttributeModifier.append("tool-id", AssignmentConstants.TOOL_ID));
-								String[] bits = assignment.getExternalId().split("/");
-								if (bits != null && bits.length >= 1) {
-									String assignmentId = bits[bits.length-1];
-									if (assignment.getExternalAppName().equals(assignmentService.getToolId())) {
-										try {
-											org.sakaiproject.assignment.api.model.Assignment assignmentsAssignment = assignmentService.getAssignment(assignmentId);
-											if (assignmentsAssignment.getIsGroup()) {
-												Optional<String> groupId = assignmentsAssignment.getGroups().stream().filter(g -> {
-
-													try {
-														AuthzGroup group = authzGroupService.getAuthzGroup(g);
-														return group.getMember(studentUuid) != null;
-													} catch (GroupNotDefinedException gnde) {
-														return false;
-													}
-												}).findAny();
-
-												if (groupId.isPresent()) {
-													String[] groupBits = groupId.get().split("/");
-													ownerId = groupBits[groupBits.length-1];
-												} else {
-													log.error("Assignment {} is a group assignment, but {} was not in any of the groups", assignmentId, studentUuid);
-												}
-											}
-											sakaiRubricButton.add(AttributeModifier.append("entity-id", assignmentId));
-	
-											String submissionId = rubricsService.getRubricEvaluationObjectId(assignmentId, ownerId, AssignmentConstants.TOOL_ID, currentSiteId);
-	                                        if (submissionId != null) {
-											    sakaiRubricButton.add(AttributeModifier.append("evaluated-item-id", submissionId));
-	                                        }
-	
-											rubricsService.getAssociationForToolAndItem(AssignmentConstants.TOOL_ID, assignmentId, currentSiteId)
-												.ifPresent(assoc -> {
-														sakaiRubricButton.add(AttributeModifier.append("rubric-id", assoc.getRubricId()));
-														sakaiRubricButton.setVisible(true);
-												});
-											
-										} catch (Exception e) {
-											log.error("Failed to configure rubric button for submission: {}", e.toString());
-											sakaiRubricButton.setVisible(false);
-										}
-									}
-								} else {
-                                    log.warn("{} is not a valid assignment reference", assignment.getExternalId());
-								}
-							} else {
-								sakaiRubricButton.add(AttributeModifier.append("tool-id", RubricsConstants.RBCS_TOOL_GRADEBOOKNG));
-								sakaiRubricButton.add(AttributeModifier.append("evaluated-item-id", assignment.getId() + "." + studentUuid));
-
-								if (assignment.getId() != null) {
-									sakaiRubricButton.add(AttributeModifier.append("entity-id", assignment.getId()));
-								}
-							}
-
-							sakaiRubricButton.add(AttributeModifier.append("evaluated-item-owner-id", ownerId));
-
-							gradeScore.add(sakaiRubricButton);
 						}
+						WebMarkupContainer sakaiRubricButton = new WebMarkupContainer("sakai-rubric-student-button");
+						sakaiRubricButton.add(AttributeModifier.append("display", "icon"));
+						sakaiRubricButton.add(AttributeModifier.append("site-id", currentSiteId));
+						sakaiRubricButton.setVisible(false);
+						configureRubricButton(sakaiRubricButton, assignment, showingStudentView, isInstructorOrTA, gradeInfo);
+						loadRubricAssociation(sakaiRubricButton, assignment, studentUuid, currentSiteId);
+						gradeScore.add(sakaiRubricButton);
 						if (gradeInfo != null && gradeInfo.isDroppedFromCategoryScore()) {
 							gradeScore.add(AttributeModifier.append("class", "gb-summary-grade-score-dropped"));
 						}
@@ -506,12 +416,77 @@ public class GradeSummaryTablePanel extends BasePanel implements IAjaxIndicatorA
 		super.onBeforeRender();
 	}
 
+	private void loadRubricAssociation(WebMarkupContainer button, Assignment gradeItem, String studentId, String siteId) {
+		String externalApp = gradeItem.getExternalAppName();
+		// Samigo rubrics belong to individual questions. Old Gradebook links remain historical records.
+		if (RubricsConstants.RBCS_TOOL_SAMIGO.equals(externalApp)) {
+			return;
+		}
+		if (AssignmentConstants.TOOL_ID.equals(externalApp)) {
+			loadAssignmentsRubric(button, gradeItem.getExternalId(), studentId, siteId);
+			return;
+		}
+
+		String itemId = gradeItem.getId().toString();
+		rubricsService.getAssociationForToolAndItem(RubricsConstants.RBCS_TOOL_GRADEBOOKNG, itemId, siteId)
+			.ifPresent(association -> {
+				button.add(AttributeModifier.append("tool-id", RubricsConstants.RBCS_TOOL_GRADEBOOKNG));
+				button.add(AttributeModifier.append("entity-id", itemId));
+				button.add(AttributeModifier.append("evaluated-item-id", itemId + "." + studentId));
+				button.add(AttributeModifier.append("evaluated-item-owner-id", studentId));
+				button.add(AttributeModifier.append("rubric-id", association.getRubricId()));
+				button.setVisible(true);
+			});
+	}
+
+	private void loadAssignmentsRubric(WebMarkupContainer button, String assignmentReference, String studentId, String siteId) {
+		try {
+			String assignmentId = AssignmentReferenceReckoner.reckoner().reference(assignmentReference).reckon().getId();
+			Optional<AssociationTransferBean> association =
+				rubricsService.getAssociationForToolAndItem(AssignmentConstants.TOOL_ID, assignmentId, siteId);
+			if (association.isEmpty()) {
+				return;
+			}
+
+			org.sakaiproject.assignment.api.model.Assignment assignment = assignmentService.getAssignment(assignmentId);
+			String ownerId = studentId;
+			if (assignment.getIsGroup()) {
+				Optional<String> groupReference = assignment.getGroups().stream().filter(reference -> {
+					try {
+						AuthzGroup group = authzGroupService.getAuthzGroup(reference);
+						return group.getMember(studentId) != null;
+					} catch (GroupNotDefinedException e) {
+						return false;
+					}
+				}).findAny();
+				if (groupReference.isPresent()) {
+					String reference = groupReference.get();
+					ownerId = reference.substring(reference.lastIndexOf('/') + 1);
+				} else {
+					log.error("Assignment {} is a group assignment, but {} was not in any of the groups", assignmentId, studentId);
+				}
+			}
+
+			String submissionId = rubricsService.getRubricEvaluationObjectId(assignmentId, ownerId, AssignmentConstants.TOOL_ID, siteId);
+			if (submissionId != null) {
+				button.add(AttributeModifier.append("evaluated-item-id", submissionId));
+			}
+			button.add(AttributeModifier.append("tool-id", AssignmentConstants.TOOL_ID));
+			button.add(AttributeModifier.append("entity-id", assignmentId));
+			button.add(AttributeModifier.append("evaluated-item-owner-id", ownerId));
+			button.add(AttributeModifier.append("rubric-id", association.get().getRubricId()));
+			button.setVisible(true);
+		} catch (Exception e) {
+			log.warn("Failed to load rubric for assignment {}", assignmentReference, e);
+		}
+	}
+
 	/**
 	 * Optimized version of addInstructorAttributeOrHide that accepts pre-computed user role
 	 * to avoid repeated getUserRole() calls and reduce database lookups.
 	 */
-	private void configureRubricButton(WebMarkupContainer sakaiRubricButton, Assignment assignment, 
-			String studentId, boolean showingStudentView, boolean isInstructorOrTA, GbGradeInfo gradeInfo) {
+	private void configureRubricButton(WebMarkupContainer sakaiRubricButton, Assignment assignment,
+			boolean showingStudentView, boolean isInstructorOrTA, GbGradeInfo gradeInfo) {
 
 		if (!showingStudentView && isInstructorOrTA) {
 			sakaiRubricButton.add(AttributeModifier.append("instructor", true));
