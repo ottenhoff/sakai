@@ -5,16 +5,30 @@
 #else
 <p>$tlang.getString("contentitem.success.none")</p>
 #end
-#if ( $failures )
+#if ( $failures && !$failures.isEmpty() )
 <p>$tlang.getString("contentitem.failures")</p>
 <ul>
 #foreach($failure in $failures)
-<li>$failure</li>
+<li>$formattedText.escapeHtml($failure)</li>
 #end
 </ul>
+#if ( $goodcount > 0 )
+<button id="lti-editor-continue" class="btn btn-primary" type="button">$tlang.getString("gen.continue")</button>
+#end
 #end
 <script>
 var returned_content_item = $new_content;
-window.parent.$('.cke_dialog_ui_button:visible').trigger('click');
+(() => {
+    const closeDialog = () => {
+        window.parent.document.querySelectorAll('.cke_dialog_ui_button').forEach(button => {
+            if (button.getClientRects().length) button.click();
+        });
+    };
+#if ( $failures && !$failures.isEmpty() )
+    document.getElementById('lti-editor-continue')?.addEventListener('click', closeDialog);
+#else
+    closeDialog();
+#end
+})();
 </script>
 </div>

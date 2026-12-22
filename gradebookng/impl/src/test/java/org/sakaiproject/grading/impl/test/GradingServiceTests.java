@@ -52,6 +52,8 @@ import org.sakaiproject.grading.api.model.CourseGrade;
 import org.sakaiproject.grading.api.model.Gradebook;
 import org.sakaiproject.grading.api.model.GradingEvent;
 import org.sakaiproject.grading.api.model.LetterGradePercentMapping;
+import org.sakaiproject.rubrics.api.RubricsConstants;
+import org.sakaiproject.rubrics.api.RubricsService;
 import org.sakaiproject.grading.api.repository.CourseGradeRepository;
 import org.sakaiproject.grading.api.repository.LetterGradePercentMappingRepository;
 import org.sakaiproject.grading.api.SortType;
@@ -93,6 +95,7 @@ public class GradingServiceTests extends AbstractTransactionalJUnit4SpringContex
     @Autowired private SessionFactory sessionFactory;
     @Autowired private CourseGradeRepository courseGradeRepository;
     @Autowired private GradingService gradingService;
+    @Autowired private RubricsService rubricsService;
     @Autowired private LetterGradePercentMappingRepository letterGradePercentMappingRepository;
     @Autowired private EventTrackingService eventTrackingService;
     @Autowired private LocaleService localeService;
@@ -744,6 +747,20 @@ public class GradingServiceTests extends AbstractTransactionalJUnit4SpringContex
         switchToInstructor();
         when(securityService.unlock(GradingAuthz.PERMISSION_GRADE_ALL, "/site/" + siteId)).thenReturn(true);
         assertTrue(gradingService.currentUserHasGradingPerm(gradebook.getUid()));
+    }
+
+    @Test
+    public void blocksExternalGradingOfRubricItemsByIdAndTitle() {
+        Gradebook gradebook = createGradebook();
+        ass1.setExternalAppName("IMS-AGS");
+        Long id = createAssignment1(gradebook);
+        gradingService.checkExternalGradeSourceAdoption(id);
+        when(rubricsService.hasAssociatedRubric(RubricsConstants.RBCS_TOOL_GRADEBOOKNG, id.toString())).thenReturn(true);
+
+        assertThrows(AssessmentInUseException.class, () -> gradingService.checkExternalGradeSourceAdoption(id));
+        assertThrows(AssessmentInUseException.class,
+                () -> gradingService.checkExternalGradeSourceAdoption(gradebook.getUid(), ass1.getName()));
+        gradingService.checkExternalGradeSourceAdoption(gradebook.getUid(), "New item");
     }
 
     @Test

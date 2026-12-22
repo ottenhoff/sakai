@@ -25,6 +25,7 @@ import java.util.Locale;
 
 import org.sakaiproject.messaging.api.UserMessagingService;
 import org.sakaiproject.plus.api.PlusService;
+import org.sakaiproject.rubrics.api.RubricsService;
 import org.sakaiproject.section.api.SectionAwareness;
 import org.sakaiproject.springframework.orm.hibernate.AdditionalHibernateMappings;
 import org.sakaiproject.test.SakaiTestConfiguration;
@@ -98,6 +99,11 @@ public class GradingTestConfiguration extends SakaiTestConfiguration {
     @Bean(name = "org.sakaiproject.plus.api.PlusService")
     public PlusService plusService() {
         return mock(PlusService.class);
+    }
+
+    @Bean
+    public RubricsService rubricsService() {
+        return mock(RubricsService.class);
     }
 
     // The grade notification handler in components.xml registers itself with this

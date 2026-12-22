@@ -59,7 +59,9 @@ import org.tsugi.util.Base64DoubleUrlEncodeSafe;
 import static org.tsugi.lti.LTIUtil.getObject;
 import static org.tsugi.lti.LTIUtil.getString;
 
+import org.sakaiproject.grading.api.AssessmentInUseException;
 import org.sakaiproject.grading.api.Assignment;
+import org.sakaiproject.grading.api.GradingService;
 import org.sakaiproject.lti.util.SakaiLTIUtil;
 import org.sakaiproject.cheftool.Context;
 import org.sakaiproject.cheftool.JetspeedRunData;
@@ -1850,13 +1852,25 @@ public List<LtiToolBean> getAvailableToolsAsBeans(String ourSite, String context
 		doContentPutInternal(data, context, reqProps);
 	}
 
-	private void doContentPutInternal(RunData data, Context context, Properties reqProps) {
+	private boolean doContentPutInternal(RunData data, Context context, Properties reqProps) {
 		String peid = ((JetspeedRunData) data).getJs_peid();
 		SessionState state = ((JetspeedRunData) data).getPortletSessionState(peid);
 		state.removeAttribute(STATE_POST);
 
 		String id = reqProps.getProperty(LTIService.LTI_ID);
 		String toolId = reqProps.getProperty(LTIService.LTI_TOOL_ID);
+
+		String returnUrl = Base64DoubleUrlEncodeSafe.decodeDoubleSafe(reqProps.getProperty("returnUrl"));
+		SakaiLineItem sakaiLineItem = returnUrl == null ? null : (SakaiLineItem) state.getAttribute(STATE_LINE_ITEM);
+		if (sakaiLineItem != null) {
+			String lineItemFailure = checkLineItemAdoption(state, reqProps, sakaiLineItem);
+			if (lineItemFailure != null) {
+				state.removeAttribute(STATE_LINE_ITEM);
+				addAlert(state, lineItemFailure);
+				switchPanel(state, "Error");
+				return false;
+			}
+		}
 
 		// Encrypt the lti_content secret(SAK-46566)
 		String newSecret = reqProps.getProperty(LTIService.LTI_SECRET);
@@ -1876,7 +1890,7 @@ public List<LtiToolBean> getAvailableToolsAsBeans(String ourSite, String context
 			switchPanel(state, "Error");
 			state.setAttribute(STATE_POST, reqProps);
 			state.setAttribute(STATE_CONTENT_ID, id);
-			return;
+			return false;
 		} else if (retval instanceof Boolean) {
 			//If it's true retrieve the previous content?
 			if ((Boolean) retval == true) {
@@ -1886,11 +1900,13 @@ public List<LtiToolBean> getAvailableToolsAsBeans(String ourSite, String context
 					switchPanel(state, "Error");
 					state.setAttribute(STATE_POST, reqProps);
 					state.setAttribute(STATE_CONTENT_ID, id);
-					return;
+					return false;
 				}
 			} else {
-				// TODO: returns false, should it do anyhing else?
 				log.error("insertToolContent returned false for {}", id);
+				addAlert(state, rb.getString("error.contentitem.content.insert"));
+				switchPanel(state, "Error");
+				return false;
 			}
 		} else {
 			// the return value is the content key Long value
@@ -1902,12 +1918,10 @@ public List<LtiToolBean> getAvailableToolsAsBeans(String ourSite, String context
 				switchPanel(state, "Error");
 				state.setAttribute(STATE_POST, reqProps);
 				state.setAttribute(STATE_CONTENT_ID, id);
-				return;
+				return false;
 			}
 		}
 
-		// Decode the returnUrl - this handles encoded, plaintext, or already encoded
-		String returnUrl = Base64DoubleUrlEncodeSafe.decodeDoubleSafe(reqProps.getProperty("returnUrl"));
 		String flow = data.getParameters().getString(FLOW_PARAMETER);
 		if (returnUrl != null) {
 			String newPanelState = "Error-not set";
@@ -1934,10 +1948,14 @@ public List<LtiToolBean> getAvailableToolsAsBeans(String ourSite, String context
 				}
 			}
 
-			SakaiLineItem sakaiLineItem = (SakaiLineItem) state.getAttribute(STATE_LINE_ITEM);
 			state.removeAttribute(STATE_LINE_ITEM);
 			Long toolKey = Long.valueOf(toolId);
-			handleLineItem(state, sakaiLineItem, toolKey, content);
+			String lineItemFailure = handleLineItem(state, sakaiLineItem, toolKey, content);
+			if (lineItemFailure != null) {
+				addAlert(state, lineItemFailure);
+				switchPanel(state, "Error");
+				return false;
+			}
 
 			//Append the LTI item description to the URL so Lessons can use it.
 			String ltiToolDescription = reqProps.getProperty(LTIService.LTI_DESCRIPTION);
@@ -1948,7 +1966,7 @@ public List<LtiToolBean> getAvailableToolsAsBeans(String ourSite, String context
 			log.debug("flow={} newPanelState={} to returnUrl={}", flow, newPanelState, returnUrl);
 			switchPanel(state, newPanelState);
 			state.setAttribute(STATE_REDIRECT_URL, returnUrl);
-			return;
+			return true;
 		}
 
 		String success = null;
@@ -1983,9 +2001,9 @@ public List<LtiToolBean> getAvailableToolsAsBeans(String ourSite, String context
 				} else if ("1".equals(prefix)) {
 					switchPanel(state, "Error");
 				}
-				return;
-			} else if (retval instanceof Boolean) {
-				if (((Boolean) retval).booleanValue()) {
+				return "0".equals(prefix);
+			} else if (retval instanceof Boolean linked) {
+				if (linked) {
 					if (ToolUtils.isInlineRequest(data.getRequest())) {
 						switchPanel(state, "ToolSite");
 					} else {
@@ -1994,21 +2012,43 @@ public List<LtiToolBean> getAvailableToolsAsBeans(String ourSite, String context
 				} else {
 					switchPanel(state, "Error");
 				}
-				return;
+				return linked;
 			}
 
 			state.setAttribute(STATE_SUCCESS, rb.getString("success.link.add"));
 		}
 
 		switchPanel(state, "ToolSite");
+		return true;
+	}
+
+	private String checkLineItemAdoption(SessionState state, Properties content, SakaiLineItem lineItem) {
+		if (lineItem == null) {
+			return null;
+		}
+		String title = StringUtils.defaultIfEmpty(StringUtils.trimToNull(content.getProperty(LTIService.LTI_TITLE)), lineItem.label);
+		if (title == null) {
+			return null;
+		}
+		try {
+			ComponentManager.get(GradingService.class).checkExternalGradeSourceAdoption(getSiteId(state), title);
+		} catch (AssessmentInUseException e) {
+			return rb.getFormattedMessage("error.contentitem.rubric.conflict.before.insert", title);
+		} catch (RuntimeException e) {
+			log.warn("Could not check Gradebook line item adoption in site {}", getSiteId(state), e);
+			return rb.getString("error.contentitem.content.insert");
+		}
+		return null;
 	}
 
 	// In Sakai-21 when producing a content item for assignments, we will let
 	// assignments finish this job.  This logic is for Sakai-20 and Sakai-19 and for
 	// non-assignments content items in Sakai-21 and later
-	private void handleLineItem(SessionState state, SakaiLineItem sakaiLineItem, Long toolKey, Map<String, Object> content)
+	private String handleLineItem(SessionState state, SakaiLineItem sakaiLineItem, Long toolKey, Map<String, Object> content)
 	{
-		if ( sakaiLineItem == null ) return;
+		if (sakaiLineItem == null) {
+			return null;
+		}
 
 		// When we are doing an implicit line item creation, the title is the key
 		// for gradebook column lookup
@@ -2022,9 +2062,12 @@ public List<LtiToolBean> getAvailableToolsAsBeans(String ourSite, String context
 			if ( assn == null ) {
 				log.warn("Could not create gradebook column while processing LineItem");
 			}
+		} catch (AssessmentInUseException e) {
+			return rb.getFormattedMessage("error.contentitem.rubric.conflict", sakaiLineItem.label);
 		} catch (Exception e) { // Probably a duplicate title
 			log.warn("Could not create gradebook column while processing LineItem");
 		}
+		return null;
 	}
 
 	// This is where we receive the Response from the external ContentItem / DeepLink
@@ -2239,7 +2282,10 @@ public List<LtiToolBean> getAvailableToolsAsBeans(String ourSite, String context
 
 		// Time to store our content item and redirect back to our helpee
 		log.debug("Content Item complete toolKey={}", toolKey);
-		doContentPutInternal(data, context, reqProps);
+		if (!doContentPutInternal(data, context, reqProps)) {
+			switchPanel(state, errorPanel);
+			return;
+		}
 
 		String redirectPanel = "Redirect";
 		if (sakaiSession != null) {
@@ -2358,6 +2404,7 @@ public List<LtiToolBean> getAvailableToolsAsBeans(String ourSite, String context
 		state.removeAttribute(STATE_LINE_ITEM);
 		Long contentKey = null;  // Save for later
 		List<Long> contentKeys = new ArrayList<>();
+		JSONArray links;
 		if ( isDeepLink ) {
 			// Parse and validate the incoming DeepLink
 			String keyset = (String) tool.get(LTIService.LTI13_TOOL_KEYSET);
@@ -2376,98 +2423,12 @@ public List<LtiToolBean> getAvailableToolsAsBeans(String ourSite, String context
 				return;
 			}
 
-			JSONArray links = dlr.getDeepLinks();
+			links = dlr.getDeepLinks();
 			if (links == null) {
 				addAlert(state, rb.getString("error.deeplink.no.ltilink"));
 				switchPanel(state, finishedPanel);
 				return;
 			}
-
-			for (Object obj : links) {
-				if ( ! (obj instanceof JSONObject) ) continue;
-				JSONObject item = (JSONObject) obj;
-				reqProps = extractLTIDeepLink(item, tool, toolKey);
-
-				String type = getString(item, DeepLinkResponse.TYPE);
-				if (!DeepLinkResponse.TYPE_LTILINKITEM.equals(type)) {
-					goodcount++;
-					new_content.add(item);
-					continue;
-				}
-
-				// We need to establish resource link ids for the LTILinkItems
-				reqProps = extractLTIContentItem(item, tool, toolKey);
-
-				String title = reqProps.getProperty(LTIService.LTI_TITLE);
-				if (title == null) {
-					reqProps.setProperty(LTIService.LTI_TITLE, rb.getString("contentitem.generic.title"));
-				}
-
-				String url = reqProps.getProperty("launch");
-				if (url == null) {
-					log.error("LTILink Item missing launch url {}", toolKey);
-					log.debug("{}", item);
-					failures.add(rb.getString("error.contentitem.missing.url"));
-					continue;
-				}
-
-				// Time to store our content item
-				log.debug("Inserting LTILinkItem toolKey={}", toolKey);
-
-				// Does an insert when id is null and update when is is not null
-				Object retval = ltiService.insertContent(reqProps, getSiteId(state));
-				if (retval instanceof String) {
-					log.error("Unable to insert LTILinkItem tool={}", toolKey);
-					log.debug("{}", item);
-					failures.add(rb.getString("error.contentitem.content.insert"));
-					continue;
-				}
-				Long insertedContentKey = (Long) retval;
-				String contentUrl = null;
-				Map<String, Object> content = ltiService.getContent(insertedContentKey, getSiteId(state));
-				if (content != null) {
-					contentUrl = ltiService.getContentLaunch(content);
-					if (contentUrl != null && contentUrl.startsWith("/")) {
-						contentUrl = SakaiLTIUtil.getOurServerUrl() + contentUrl;
-					}
-				}
-				if (contentUrl == null) {
-					log.error("Unable to get launch url from contentitem content={}", insertedContentKey);
-					log.debug("{}", item);
-					failures.add(rb.getString("error.contentitem.content.launch"));
-					continue;
-				}
-				contentKey = insertedContentKey;
-				item.put("launch", contentUrl);
-
-				JSONObject lineItem = getObject(item, DeepLinkResponse.LINEITEM);
-
-				// Create the grade column if necessary - We do it right here instead of using state
-				SakaiLineItem sakaiLineItem = null;
-				if ( lineItem != null ) {
-					String lineItemStr = lineItem.toString();
-					try {
-						sakaiLineItem = (SakaiLineItem) new ObjectMapper().readValue(lineItemStr, SakaiLineItem.class);
-						if ( FLOW_PARAMETER_ASSIGNMENT.equals(flow) ) {
-							state.setAttribute(STATE_LINE_ITEM, sakaiLineItem);
-						} else {
-							handleLineItem(state, sakaiLineItem, toolKey, content);
-						}
-					} catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
-						log.warn("Could not parse input as SakaiLineItem {}",lineItemStr);
-					}
-				}
-
-				item.put("content_key", contentKey);
-				item.put("content_newpage", reqProps.getProperty(LTIService.LTI_NEWPAGE));
-				item.put("tool_key", toolKey);
-				item.put("tool_title", (String) tool.get(LTIService.LTI_TITLE));
-				item.put("tool_newpage", LTIUtil.toLong(tool.get(LTIService.LTI_NEWPAGE)));
-				new_content.add(item);
-				contentKeys.add(contentKey);
-				goodcount++;
-			}
-
 		} else {
 
 			// Parse and validate the incoming ContentItem
@@ -2480,95 +2441,96 @@ public List<LtiToolBean> getAvailableToolsAsBeans(String ourSite, String context
 				return;
 			}
 
-			JSONArray graph = contentItem.getGraph();
-			// Loop through the array of returned items
-			// LTI LinkItems need to be inserted
-			for (Object i : graph) {
-				if (!(i instanceof JSONObject)) {
-					continue;
-				}
-				JSONObject item = (JSONObject) i;
-				String type = getString(item, LTIConstants.TYPE);
-				if (!ContentItem.TYPE_LTILINKITEM.equals(type)) {
-					goodcount++;
-					new_content.add(item);
-					continue;
-				}
+			links = contentItem.getGraph();
+		}
 
-				// We need to establish resource link ids for the LTILinkItems
-				reqProps = extractLTIContentItem(item, tool, toolKey);
-
-				String title = reqProps.getProperty(LTIService.LTI_TITLE);
-				if (title == null) {
-					reqProps.setProperty(LTIService.LTI_TITLE, rb.getString("contentitem.generic.title"));
-				}
-
-				String url = reqProps.getProperty("launch");
-				if (url == null) {
-					log.error("LTILink Item missing launch url {}", toolKey);
-					log.debug("{}", item);
-					failures.add(rb.getString("error.contentitem.missing.url"));
-					continue;
-				}
-
-				// Time to store our content item
-				log.debug("Inserting LTILinkItem toolKey={}", toolKey);
-
-				// Does an insert when id is null and update when is is not null
-				Object retval = ltiService.insertContent(reqProps, getSiteId(state));
-				if (retval instanceof String) {
-					log.error("Unable to insert LTILinkItem tool={}", toolKey);
-					log.debug("{}", item);
-					failures.add(rb.getString("error.contentitem.content.insert"));
-					continue;
-				}
-				Long insertedContentKey = (Long) retval;
-				String contentUrl = null;
-				Map<String, Object> content = ltiService.getContent(insertedContentKey, getSiteId(state));
-				if (content != null) {
-					contentUrl = ltiService.getContentLaunch(content);
-					if (contentUrl != null && contentUrl.startsWith("/")) {
-						contentUrl = SakaiLTIUtil.getOurServerUrl() + contentUrl;
-					}
-				}
-				if (contentUrl == null) {
-					log.error("Unable to get launch url from contentitem content={}", insertedContentKey);
-					log.debug("{}", item);
-					failures.add(rb.getString("error.contentitem.content.launch"));
-					continue;
-				}
-				contentKey = insertedContentKey;
-				item.put("launch", contentUrl);
-
-				// Extract the lineItem material
-				String label = reqProps.getProperty(LTIService.LTI_TITLE);
-				JSONObject lineItem = getObject(item, ContentItem.LINEITEM);
-				SakaiLineItem sakaiLineItem = null;
-				if ( lineItem != null ) {
-					String lineItemStr = lineItem.toString();
-					try {
-						sakaiLineItem = (SakaiLineItem) new ObjectMapper().readValue(lineItemStr, SakaiLineItem.class);
-						Double scoreMaximum = ContentItem.getScoreMaximum(lineItem);
-						if ( scoreMaximum != null ) sakaiLineItem.scoreMaximum = scoreMaximum;
-						if ( FLOW_PARAMETER_ASSIGNMENT.equals(flow) ) {
-							state.setAttribute(STATE_LINE_ITEM, sakaiLineItem);
-						} else {
-							handleLineItem(state, sakaiLineItem, toolKey, content);
-						}
-					} catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
-						log.warn("Could not parse input as SakaiLineItem {}",lineItemStr);
-					}
-				}
-
-				item.put("content_key", contentKey);
-				item.put("content_newpage", reqProps.getProperty(LTIService.LTI_NEWPAGE));
-				item.put("tool_key", toolKey);
-				item.put("tool_title", (String) tool.get(LTIService.LTI_TITLE));
-				item.put("tool_newpage", LTIUtil.toLong(tool.get(LTIService.LTI_NEWPAGE)));
-				new_content.add(item);
-				contentKeys.add(contentKey);
-				goodcount++;
+		// Both formats must check the Gradebook item before inserting the link.
+		for (Object obj : links) {
+			if (!(obj instanceof JSONObject item)) {
+				continue;
 			}
+			String type = getString(item, isDeepLink ? DeepLinkResponse.TYPE : LTIConstants.TYPE);
+			String linkType = isDeepLink ? DeepLinkResponse.TYPE_LTILINKITEM : ContentItem.TYPE_LTILINKITEM;
+			if (!linkType.equals(type)) {
+				goodcount++;
+				new_content.add(item);
+				continue;
+			}
+
+			// We need to establish resource link ids for the LTILinkItems
+			reqProps = extractLTIContentItem(item, tool, toolKey);
+
+			String title = reqProps.getProperty(LTIService.LTI_TITLE);
+			if (title == null) {
+				reqProps.setProperty(LTIService.LTI_TITLE, rb.getString("contentitem.generic.title"));
+			}
+
+			String url = reqProps.getProperty("launch");
+			if (url == null) {
+				log.error("LTILink Item missing launch url {}", toolKey);
+				log.debug("{}", item);
+				failures.add(rb.getString("error.contentitem.missing.url"));
+				continue;
+			}
+
+			SakaiLineItem sakaiLineItem = LineItemUtil.extractLineItem(item.toString());
+			if (!FLOW_PARAMETER_ASSIGNMENT.equals(flow)) {
+				String lineItemFailure = checkLineItemAdoption(state, reqProps, sakaiLineItem);
+				if (lineItemFailure != null) {
+					failures.add(lineItemFailure);
+					continue;
+				}
+			}
+
+			// Time to store our content item
+			log.debug("Inserting LTILinkItem toolKey={}", toolKey);
+
+			// Does an insert when id is null and update when is is not null
+			Object retval = ltiService.insertContent(reqProps, getSiteId(state));
+			if (retval instanceof String) {
+				log.error("Unable to insert LTILinkItem tool={}", toolKey);
+				log.debug("{}", item);
+				failures.add(rb.getString("error.contentitem.content.insert"));
+				continue;
+			}
+			Long insertedContentKey = (Long) retval;
+			String contentUrl = null;
+			Map<String, Object> content = ltiService.getContent(insertedContentKey, getSiteId(state));
+			if (content != null) {
+				contentUrl = ltiService.getContentLaunch(content);
+				if (contentUrl != null && contentUrl.startsWith("/")) {
+					contentUrl = SakaiLTIUtil.getOurServerUrl() + contentUrl;
+				}
+			}
+			if (contentUrl == null) {
+				log.error("Unable to get launch url from contentitem content={}", insertedContentKey);
+				log.debug("{}", item);
+				failures.add(rb.getString("error.contentitem.content.launch"));
+				continue;
+			}
+			item.put("launch", contentUrl);
+
+			if (FLOW_PARAMETER_ASSIGNMENT.equals(flow)) {
+				if (sakaiLineItem != null) {
+					state.setAttribute(STATE_LINE_ITEM, sakaiLineItem);
+				}
+			} else {
+				String lineItemFailure = handleLineItem(state, sakaiLineItem, toolKey, content);
+				if (lineItemFailure != null) {
+					failures.add(lineItemFailure);
+					continue;
+				}
+			}
+
+			contentKey = insertedContentKey;
+			item.put("content_key", contentKey);
+			item.put("content_newpage", reqProps.getProperty(LTIService.LTI_NEWPAGE));
+			item.put("tool_key", toolKey);
+			item.put("tool_title", (String) tool.get(LTIService.LTI_TITLE));
+			item.put("tool_newpage", LTIUtil.toLong(tool.get(LTIService.LTI_NEWPAGE)));
+			new_content.add(item);
+			contentKeys.add(contentKey);
+			goodcount++;
 		}
 
 		String forward;
@@ -2576,7 +2538,7 @@ public List<LtiToolBean> getAvailableToolsAsBeans(String ourSite, String context
 			if  (contentKey == null ) {
 				log.warn("Deep Link response did not contain a usable LTI resource link for Lessons, toolKey={} siteId={}",
 					toolKey, getSiteId(state));
-				addAlert(state, rb.getString("error.deeplink.no.ltilink"));
+				addAlert(state, failures.isEmpty() ? rb.getString("error.deeplink.no.ltilink") : String.join(" ", failures));
 				switchPanel(state, errorPanel);
 				return;
 			}
@@ -2846,9 +2808,12 @@ public List<LtiToolBean> getAvailableToolsAsBeans(String ourSite, String context
 		context.put("includeLatestJQuery", PortalUtils.includeLatestJQuery("LTIAdminTool"));
 		String returnUrl = (String) state.getAttribute(STATE_REDIRECT_URL);
 		state.removeAttribute(STATE_REDIRECT_URL);
+		Object failures = state.getAttribute(STATE_CONTENT_ITEM_FAILURES);
+		state.removeAttribute(STATE_CONTENT_ITEM_FAILURES);
 		if (returnUrl == null) {
 			return "lti_content_redirect";
 		}
+		context.put("failures", failures);
 		log.debug("Redirecting parent frame back to={}", returnUrl);
 		if (!returnUrl.startsWith("about:blank")) {
 			context.put("returnUrl", returnUrl);

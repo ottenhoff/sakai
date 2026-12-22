@@ -405,7 +405,11 @@ public class LineItemUtil {
 			}
 		}
 
-		if ( gradebookColumn == null ) gradebookColumn = new Assignment();
+		if (gradebookColumn == null) {
+			gradebookColumn = new Assignment();
+		} else {
+			gradingService.checkExternalGradeSourceAdoption(gradebookColumnId);
+		}
 
 		pushAdvisor();
 		String failure = null;
@@ -566,6 +570,7 @@ public class LineItemUtil {
 
 		Assignment gradebookColumn = getColumnByKeyDAO(context_id, tool_id, column_id);
 		if ( gradebookColumn == null ) return null;
+		gradingService.checkExternalGradeSourceAdoption(column_id);
 
 		/*
 			{

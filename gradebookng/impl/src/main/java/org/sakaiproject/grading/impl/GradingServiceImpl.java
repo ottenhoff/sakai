@@ -115,6 +115,8 @@ import org.sakaiproject.section.api.coursemanagement.CourseSection;
 import org.sakaiproject.section.api.coursemanagement.EnrollmentRecord;
 import org.sakaiproject.section.api.coursemanagement.User;
 import org.sakaiproject.section.api.facade.Role;
+import org.sakaiproject.rubrics.api.RubricsConstants;
+import org.sakaiproject.rubrics.api.RubricsService;
 import org.sakaiproject.site.api.Group;
 import org.sakaiproject.site.api.Site;
 import org.sakaiproject.site.api.SiteService;
@@ -126,6 +128,7 @@ import org.sakaiproject.util.api.LocaleService;
 import org.springframework.lang.Nullable;
 import org.springframework.orm.hibernate5.HibernateOptimisticLockingFailureException;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -159,6 +162,7 @@ public class GradingServiceImpl implements GradingService {
     @Autowired private GradingPersistenceManager gradingPersistenceManager;
     @Autowired private CacheManager cacheManager;
     @Autowired private PlusService plusService;
+    @Autowired private ObjectProvider<RubricsService> rubricsService;
     @Autowired private LocaleService localeService;
     @Autowired private ResourceLoader resourceLoader;
     @Autowired private SiteService siteService;
@@ -4072,6 +4076,20 @@ public class GradingServiceImpl implements GradingService {
                 throw new AssessmentInUseException("This Gradebook item receives grades from an LTI tool.");
             }
         });
+    }
+
+    @Override
+    public void checkExternalGradeSourceAdoption(long assignmentId) {
+        if (rubricsService.getObject().hasAssociatedRubric(RubricsConstants.RBCS_TOOL_GRADEBOOKNG, Long.toString(assignmentId))) {
+            throw new AssessmentInUseException("The Gradebook item already has a Sakai rubric. Use a different line item title.");
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public void checkExternalGradeSourceAdoption(String gradebookUid, String title) {
+        gradingPersistenceManager.getAssignmentByNameAndGradebook(title, gradebookUid)
+                .ifPresent(item -> checkExternalGradeSourceAdoption(item.getId()));
     }
 
     public ConcurrentMap<String, ExternalAssignmentProvider> getExternalAssignmentProviders() {

@@ -76,6 +76,7 @@ import org.sakaiproject.entity.api.ResourceProperties;
 import org.sakaiproject.event.cover.UsageSessionService;
 import org.sakaiproject.exception.IdUnusedException;
 import org.sakaiproject.exception.PermissionException;
+import org.sakaiproject.grading.api.AssessmentInUseException;
 import org.sakaiproject.grading.api.model.Gradebook;
 import org.sakaiproject.lti.api.LTIService;
 import org.sakaiproject.lti.api.LTIExportService.ExportType;
@@ -2793,7 +2794,7 @@ public class SakaiLTIUtil {
 			Long lineitem_key, Score scoreObj) {
 
 		Object retval;
-		String title;
+		String title = null;
 
 		log.debug("siteid: {} tool_id: {} content: {} lineitem_key: {} userId: {} scoreObj: {}", 
 			site.getId(), tool_id, (content == null ? "null" : content.get(LTIService.LTI_ID)), lineitem_key, userId, scoreObj);
@@ -2841,7 +2842,21 @@ public class SakaiLTIUtil {
 				log.error("Could not determine assignment_name title {}", content.get(LTIService.LTI_ID));
 				return "Unable to load column for lineitem_key="+lineitem_key;
 			}
+		}
 
+		if (gradebookColumn == null) {
+			log.warn("gradebookColumn or Id is null, cannot proceed with grading for site {}, title {}", siteId, title);
+			return "Grade failure siteId=" + siteId;
+		}
+
+		GradingService gradingService = ComponentManager.get(GradingService.class);
+		try {
+			gradingService.checkExternalGradeSourceAdoption(gradebookColumn.getId());
+		} catch (AssessmentInUseException e) {
+			return e.getMessage();
+		}
+
+		if (lineitem_key != null) {
 			// Check if this is a gradebook column that is owned by assignments
 			String external_id = gradebookColumn.getExternalId();
 			// Check if the column was created in Gradebook and is associated with an assignment (assumes only one; cannot handle multiple yet)
@@ -2884,20 +2899,12 @@ public class SakaiLTIUtil {
 			title = gradebookColumn.getName();
 		}
 
-		if (gradebookColumn == null) {
-			log.warn("gradebookColumn or Id is null, cannot proceed with grading for site {}, title {}", siteId, title);
-			return "Grade failure siteId=" + siteId;
-		}
-
 		// Send the grades to the gradebook
 		Double scoreGiven = scoreObj.getScoreGiven();
 		String comment = scoreObj.comment;
 		Double scoreMaximum = scoreObj.getScoreMaximum();
 		log.debug("scoreGiven={} scoreMaximum={} userId={} comment={}", scoreGiven, scoreMaximum, userId, comment);
 
-		// Look up the gradebook column so we can find the max points
-		GradingService gradingService = (GradingService) ComponentManager
-				.get("org.sakaiproject.grading.api.GradingService");
 		String gradebookUid = gradebookColumn.getGradebookUid() != null ? gradebookColumn.getGradebookUid() : siteId;
 
 		// Fall through to send the grade to a gradebook column
